@@ -1,0 +1,69 @@
+// Local config for `npm run dev:local`: same as ../wrangler.jsonc but Workers AI is a stand-in
+// and there is no Vectorize. Keep the two in sync when bindings change.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "mandap",
+  "main": "../src/server.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The React app is served as static assets. Agent, API and MCP routes run the Worker first.
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/agents/*", "/api/*", "/mcp"]
+  },
+
+  // Workers AI: chat (Llama 3.3), vision, embeddings, reranking, speech-to-text.
+  // Local only: Workers AI is replaced by the stand-in Worker in test/stand-in-ai.
+  "services": [{ "binding": "AI", "service": "stand-in-ai", "entrypoint": "StandInAI" }],
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "InquiryAgent", "class_name": "InquiryAgent" },
+      { "name": "StudioAgent", "class_name": "StudioAgent" },
+      { "name": "VoiceNoteAgent", "class_name": "VoiceNoteAgent" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["InquiryAgent", "StudioAgent", "VoiceNoteAgent"] }
+  ],
+
+  "workflows": [
+    {
+      "name": "follow-up-workflow",
+      "binding": "FOLLOW_UP_WORKFLOW",
+      "class_name": "FollowUpWorkflow"
+    }
+  ],
+
+  // No Vectorize locally: FAQ search falls back to keyword matching.
+
+  // Couples' reference photos. Create with: npx wrangler r2 bucket create mandap-photos
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "mandap-photos" }],
+
+  // Funnel events (chat started, details complete, confirmed, approved, accepted).
+  "analytics_engine_datasets": [{ "binding": "FUNNEL", "dataset": "mandap_funnel" }],
+
+  // Per-visitor and per-IP limits that protect the AI quota on a public link.
+  "ratelimits": [
+    { "name": "MESSAGE_LIMITER", "namespace_id": "4101", "simple": { "limit": 12, "period": 60 } },
+    { "name": "CONNECT_LIMITER", "namespace_id": "4102", "simple": { "limit": 30, "period": 60 } }
+  ],
+
+  "vars": {
+    // AI Gateway id. Create a gateway with this name in the dashboard (AI > AI Gateway).
+    "AI_GATEWAY_ID": "mandap",
+    // Cloudflare's published Turnstile test key (always passes). Replace with a real site key in production.
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    // Short timings so the whole follow-up can be watched in a few minutes. See README for production values.
+    "HOLD_FOR": "15 minutes",
+    "APPROVAL_TIMEOUT": "10 minutes",
+    "REMIND_AFTER": "2 minutes",
+    "VAPID_PUBLIC_KEY": "",
+    "VAPID_SUBJECT": "mailto:studio@example.com"
+  },
+  // Set with `npx wrangler secret put <NAME>`; locally they come from .dev.vars.
+  "secrets": { "required": ["TURNSTILE_SECRET_KEY", "STUDIO_KEY", "VAPID_PRIVATE_KEY"] },
+
+  "observability": { "enabled": true }
+}

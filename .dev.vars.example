@@ -1,0 +1,11 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+
+# Cloudflare's published Turnstile test secret (always passes).
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+
+# Key for real (non-demo) studio consoles, the MCP server and FAQ seeding.
+STUDIO_KEY=change-me
+
+# Web Push keys: npx web-push generate-vapid-keys
+# Put the public key in VAPID_PUBLIC_KEY (wrangler.jsonc vars) and the private key here.
+VAPID_PRIVATE_KEY=
