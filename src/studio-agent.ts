@@ -194,29 +194,39 @@ export class StudioAgent extends Agent<Env, StudioState> implements StudioBacken
     if (recent.length === 0) {
       text = "No new or updated inquiries in the last 24 hours.";
     } else {
-      const facts = recent.map((r) => ({
-        couple: r.details.coupleNames,
-        city: r.details.city,
-        dates: r.details.events.map((e) => `${e.name} ${e.date ?? "?"}`).join(", "),
-        guests: r.details.guests,
-        status: r.status,
-        quote: r.quote ? formatInr(r.quote.totalInr) : null
-      }));
+      // Code sorts and words the list, so a status is never misread. The model only writes the opening line.
+      const line = (r: InquiryRecord) => {
+        const dates = r.details.events.map((e) => `${e.name} ${e.date ?? "date open"}`).join(", ");
+        const quote = r.quote ? ` · ${formatInr(r.quote.totalInr)}` : "";
+        return `• ${r.details.coupleNames ?? "Unnamed couple"} (${r.details.city ?? "city not given"}): ${dates}${quote}`;
+      };
+      const groups: [string, FollowUpStatus[]][] = [
+        ["Needs your approval", ["awaiting_studio"]],
+        ["Waiting for the couple", ["quote_ready", "reminded"]],
+        ["Booked", ["accepted"]],
+        ["Still chatting", ["none", "checking", "date_unavailable"]],
+        ["Closed", ["declined", "rejected_by_studio", "expired", "cancelled"]]
+      ];
+      const sections = groups
+        .map(([title, statuses]) => [title, recent.filter((r) => statuses.includes(r.status))] as const)
+        .filter(([, rows]) => rows.length > 0);
+      const body = sections.map(([title, rows]) => `${title} (${rows.length})\n${rows.map(line).join("\n")}`).join("\n\n");
+      let opening = "Good morning. Here is the last day:";
       try {
         const ai = workersAi(this.env, { studioId: this.name, task: "digest" });
         const result = await generateText({
           model: ai(MODELS.chat),
           system:
-            "Write a short morning summary for a wedding photographer. Bullet points, at most 6. " +
-            "Say what needs their action first (status awaiting_studio). Use only the data given.",
-          prompt: JSON.stringify(facts),
-          temperature: 0.2
+            "Write one warm sentence (max 25 words) opening a wedding photographer's summary of new inquiries from the last day. " +
+            "Mention what needs their action first if anything does. Do not mention shoots, schedules or anything not in the counts. No amounts, no names, no lists.",
+          prompt: sections.map(([title, rows]) => `${title}: ${rows.length}`).join("\n"),
+          temperature: 0.3
         });
-        text = result.text.trim();
+        opening = result.text.trim().split("\n")[0] || opening;
       } catch {
-        // Without the model, a plain list is still useful.
-        text = facts.map((f) => `• ${f.couple ?? "Unnamed"} (${f.city ?? "?"}): ${f.status}`).join("\n");
+        // Without the model, the list is still the useful part.
       }
+      text = `${opening}\n\n${body}`;
     }
     this.setState({ ...this.state, digest: { text, at: Date.now() } });
   }

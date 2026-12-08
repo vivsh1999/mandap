@@ -2,7 +2,7 @@
  * Everything the model sees. Prompt builders are pure so the evals can reuse them
  * against the Workers AI REST API without starting a Worker.
  */
-import { generateObject } from "ai";
+import { generateText } from "ai";
 import { createWorkersAI } from "workers-ai-provider";
 import { z } from "zod";
 import { formatInr, MISSING_LABELS } from "./studio/rules";
@@ -37,7 +37,57 @@ export function gatewayOptions(env: AiEnv, metadata: Record<string, string> = {}
 }
 
 export function workersAi(env: AiEnv, metadata: Record<string, string> = {}) {
-  return createWorkersAI({ binding: env.AI, ...gatewayOptions(env, metadata) });
+  return createWorkersAI({ binding: singleTextBinding(env.AI), ...gatewayOptions(env, metadata) });
+}
+
+/**
+ * Workers AI chat models now stream each chunk with the text twice: once in the native
+ * `response` field and once in OpenAI-style `choices[0].delta.content`. workers-ai-provider
+ * 4.0.1 emits both, so every word shows up twice. This wrapper drops the OpenAI copy when the
+ * native one is present. It changes nothing for non-streaming calls.
+ */
+export function singleTextBinding(ai: Ai): Ai {
+  return new Proxy(ai, {
+    get(target, prop, receiver) {
+      if (prop !== "run") return Reflect.get(target, prop, receiver);
+      return async (...args: Parameters<Ai["run"]>) => {
+        const result = await (target.run as (...a: unknown[]) => Promise<unknown>)(...args);
+        return result instanceof ReadableStream ? result.pipeThrough(dedupeSse()) : result;
+      };
+    }
+  });
+}
+
+export function dedupeChunk(line: string): string {
+  if (!line.startsWith("data:")) return line;
+  const body = line.slice(5).trim();
+  if (!body.startsWith("{")) return line;
+  try {
+    const chunk = JSON.parse(body) as { response?: unknown; choices?: { delta?: { content?: unknown } }[] };
+    if (chunk.response == null || chunk.response === "" || !Array.isArray(chunk.choices)) return line;
+    for (const choice of chunk.choices) if (choice.delta) delete choice.delta.content;
+    return `data: ${JSON.stringify(chunk)}`;
+  } catch {
+    return line;
+  }
+}
+
+function dedupeSse(): TransformStream<Uint8Array, Uint8Array> {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let buffer = "";
+  return new TransformStream({
+    transform(bytes, controller) {
+      buffer += decoder.decode(bytes, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      if (lines.length) controller.enqueue(encoder.encode(lines.map(dedupeChunk).join("\n") + "\n"));
+    },
+    flush(controller) {
+      buffer += decoder.decode();
+      if (buffer) controller.enqueue(encoder.encode(dedupeChunk(buffer)));
+    }
+  });
 }
 
 // ---------- Extraction ----------
@@ -69,6 +119,34 @@ export const ExtractionSchema = z.object({
 });
 export type Extraction = z.infer<typeof ExtractionSchema>;
 
+/**
+ * The shape is spelled out in the prompt rather than sent as a JSON Schema: in testing, Llama 3.3
+ * and the fallback filled far fewer fields in JSON-schema mode (names landed in "source").
+ */
+const EXTRACTION_SHAPE = [
+  "Reply with one JSON object and nothing else, using exactly these keys (null when not stated):",
+  '{"coupleNames": string|null, "email": string|null, "phone": string|null, "city": string|null, "venue": string|null,',
+  ' "events": [{"name": "engagement|haldi|mehendi|sangeet|wedding|reception|pre-wedding", "date": "YYYY-MM-DD"|null}]|null,',
+  ' "guests": number|null, "budgetInr": number|null, "source": string|null, "question": string|null}',
+  '"source" is only how they heard about the studio. "question" is only a question they asked the studio, in English.'
+].join("\n");
+
+/** Pulls the JSON object out of a reply (models sometimes wrap it in a code fence) and checks its shape. */
+export function parseExtraction(text: string): Extraction | null {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  const parsed = ExtractionSchema.safeParse(raw);
+  // A wrong type in one field should not drop the rest: sanitizeDetails checks fields one by one.
+  return parsed.success ? parsed.data : (raw as Extraction);
+}
+
 export function buildExtractionPrompt(known: LeadDetails, recentUserText: string[], today: string) {
   const system = [
     "You extract wedding details from a chat between a couple and a photography studio's assistant.",
@@ -76,7 +154,8 @@ export function buildExtractionPrompt(known: LeadDetails, recentUserText: string
     "Return only facts the couple stated. Do not guess. Leave a field null when unsure.",
     "Map Hindi or Hinglish terms: shaadi/pheras -> wedding, mehndi -> mehendi, roka/sagai -> engagement.",
     "Convert amounts: 4 lakh = 400000, 1.5L = 150000, 50k = 50000.",
-    "Already known details are given for context; repeat them only if the couple changed them."
+    "Already known details are given for context; repeat them only if the couple changed them.",
+    EXTRACTION_SHAPE
   ].join("\n");
   const prompt = [
     `Already known: ${JSON.stringify(known)}`,
@@ -97,15 +176,10 @@ export async function extractDetails(
   const { system, prompt } = buildExtractionPrompt(known, recentUserText, today);
   for (const model of [MODELS.chat, MODELS.fallback]) {
     try {
-      const { object } = await generateObject({
-        model: ai(model),
-        schema: ExtractionSchema,
-        system,
-        prompt,
-        temperature: 0,
-        maxRetries: 1
-      });
-      return { extraction: object, model };
+      const { text } = await generateText({ model: ai(model), system, prompt, temperature: 0, maxRetries: 1 });
+      const extraction = parseExtraction(text);
+      if (!extraction) throw new Error(`no JSON in reply: ${text.slice(0, 120)}`);
+      return { extraction, model };
     } catch (err) {
       console.warn(`extraction failed on ${model}`, err instanceof Error ? err.message : err);
     }

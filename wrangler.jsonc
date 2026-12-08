@@ -59,7 +59,7 @@
     "HOLD_FOR": "15 minutes",
     "APPROVAL_TIMEOUT": "10 minutes",
     "REMIND_AFTER": "2 minutes",
-    "VAPID_PUBLIC_KEY": "",
+    "VAPID_PUBLIC_KEY": "BOSwe_jUoko8FujuAaIPU5FRBn8pC3B6ha3y0d9mRi9TTHIpeegj08alIxIg_YcpN-9IpfvwOuTlA_9Zb-yJLfo",
     "VAPID_SUBJECT": "mailto:studio@example.com"
   },
   // Set with `npx wrangler secret put <NAME>`; locally they come from .dev.vars.

@@ -43,7 +43,7 @@ export class StandInAI extends WorkerEntrypoint {
     const system = textOf(messages.find((m) => m.role === "system"));
     const user = messages.filter((m) => m.role === "user").map(textOf).join("\n");
 
-    if (inputs.response_format) return { response: JSON.stringify(extract(user)) };
+    if (inputs.response_format || system.startsWith("You extract wedding details")) return { response: JSON.stringify(extract(user)) };
     const reply = system.includes("morning summary") ? digest(user) : replyFrom(system);
     if (!inputs.stream) return { response: reply };
     return sse(reply);

@@ -6,7 +6,7 @@
 
 A couple describes their wedding in their own words (typed, spoken, or with reference photos, in English, Hindi or Hinglish). The assistant collects the details a studio needs, checks the studio's calendar, suggests a package with a price computed in code, and hands it to the studio. The studio approves the quote in its console, the couple accepts or declines, and the follow-up runs on its own: date holds, reminders, expiry.
 
-**Live demo:** _add the deployed URL here_ · **Studio console:** `/studio`
+**Live demo:** https://mandap.sharma-vivek2231999.workers.dev · **Studio console:** [/studio](https://mandap.sharma-vivek2231999.workers.dev/studio)
 
 > Lantern Lane Studio is fictional. Each visitor gets a private copy of the studio, so nobody sees anyone else's inquiry.
 
@@ -58,7 +58,7 @@ flowchart LR
 
 **One chat turn** (`InquiryAgent.onChatMessage`):
 1. Guards: Turnstile passed, message length, messages per chat, per-visitor rate limit.
-2. The model extracts details as JSON (`generateObject` with a schema). Code validates each field, so one bad value does not drop the rest, and merges it into what is known.
+2. The model extracts details as JSON (the shape is spelled out in the prompt; in testing, Llama 3.3 filled far fewer fields in JSON-schema mode). Code validates each field, so one bad value does not drop the rest, and merges it into what is known.
 3. Code asks the `StudioAgent` for date availability, picks the package and builds the estimate. FAQ search (Vectorize + reranker) runs if the couple asked something.
 4. A streamed reply is generated from those facts only. FAQ sources are attached as a data part; the price guard runs on the finished text.
 

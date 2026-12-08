@@ -11,8 +11,7 @@
  *                       AI_GATEWAY_ID routes calls through AI Gateway so runs show up in its logs)
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { z } from "zod";
-import { buildExtractionPrompt, buildReplySystem, ExtractionSchema, MODELS } from "../src/llm";
+import { buildExtractionPrompt, buildReplySystem, MODELS, parseExtraction } from "../src/llm";
 import { DEMO_BOOKED, DEMO_FAQ, DEMO_PACKAGES, DEMO_PEAK, DEMO_PROFILE } from "../src/studio/demo";
 import {
   buildQuote,
@@ -92,7 +91,6 @@ function scoreExtraction(c: ExtractionCase, got: LeadDetails, question: string |
 }
 
 async function evalExtraction() {
-  const jsonSchema = z.toJSONSchema(ExtractionSchema);
   const results = [];
   for (const c of fixtures.extraction) {
     const { system, prompt } = buildExtractionPrompt(emptyDetails(), c.messages, fixtures.today);
@@ -110,10 +108,10 @@ async function evalExtraction() {
           { role: "system", content: system },
           { role: "user", content: prompt }
         ],
-        response_format: { type: "json_schema", json_schema: jsonSchema },
         temperature: 0
       });
-      const parsed = JSON.parse(raw);
+      const parsed = parseExtraction(raw);
+      if (!parsed) throw new Error("no JSON in reply");
       got = mergeDetails(emptyDetails(), sanitizeDetails(parsed));
       question = parsed.question ?? null;
     } catch (err) {
